@@ -44,6 +44,16 @@ public sealed class AppSettings
     public bool ResolveHostNames { get; set; } = true;
     public bool CaptureOtherProtocols { get; set; } = true;
     public bool SortByTraffic { get; set; } = true;
+
+    /// <summary>Keep packet headers and contents for the packet inspector (raw socket, IPv4).</summary>
+    public bool CapturePacketContents { get; set; } = true;
+
+    /// <summary>Packet buffer limits: the oldest packets are dropped first.</summary>
+    public int PacketBufferPackets { get; set; } = 50_000;
+    public int PacketBufferMB { get; set; } = 256;
+
+    public string HexByteMode { get; set; } = "Hex";
+    public string HexCharMode { get; set; } = "ASCII";
     public double Zoom { get; set; } = 1.0;
     public string LastExportFolder { get; set; } = "";
 

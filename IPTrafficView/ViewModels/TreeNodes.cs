@@ -131,6 +131,7 @@ public sealed class EndpointNode : TreeNodeBase
 {
     private string _processName = "";
     private string? _remoteHost;
+    private string _encryption = "";
     private DateTime _firstSeen, _lastSeen;
 
     public EndpointNode(ProtocolNode parent, TrafficKey key)
@@ -165,9 +166,19 @@ public sealed class EndpointNode : TreeNodeBase
     public DateTime FirstSeen { get => _firstSeen; private set => Set(ref _firstSeen, value); }
     public DateTime LastSeen { get => _lastSeen; private set => Set(ref _lastSeen, value); }
 
-    internal void Update(ConnectionStats stats, string processName, string? remoteHost)
+    /// <summary>Encryption seen in the packet capture, e.g. "TLS 1.3 · TLS_AES_256_GCM_SHA384 (AES-256-GCM) · SNI x".</summary>
+    public string Encryption { get => _encryption; private set => Set(ref _encryption, value); }
+
+    public bool HasEncryption => _encryption.Length > 0;
+
+    internal void Update(ConnectionStats stats, string processName, string? remoteHost, string? encryption = null)
     {
         ProcessName = processName;
+        if (encryption != null && encryption != _encryption)
+        {
+            Encryption = encryption;
+            OnPropertyChanged(nameof(HasEncryption));
+        }
         if (_remoteHost != remoteHost)
         {
             _remoteHost = remoteHost;

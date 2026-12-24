@@ -19,6 +19,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public static readonly string[] ProtocolChoices = ["All", "TCP", "UDP", "Other"];
 
     private readonly TrafficStore _store = new();
+    private readonly PacketStore _packets;
     private readonly ProcessNameCache _names = new();
     private readonly HostNameResolver _resolver = new();
     private readonly CaptureScheduler _scheduler = new();
@@ -51,6 +52,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public MainViewModel(AppSettings settings)
     {
         Settings = settings;
+        _packets = new PacketStore(Math.Max(1000, settings.PacketBufferPackets), Math.Max(16, settings.PacketBufferMB) * 1024L * 1024);
+        Inspector = new PacketInspectorViewModel(_packets, settings);
         _resolver.Enabled = settings.ResolveHostNames;
         _scheduler.Settings = settings.Schedule;
 
@@ -87,6 +90,9 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     // Bindable state
     // ---------------------------------------------------------------------------------------
     public AppSettings Settings { get; }
+
+    /// <summary>Packet list, decoded headers, hex view and encryption details of the selected traffic.</summary>
+    public PacketInspectorViewModel Inspector { get; }
     public ObservableCollection<ProcessNode> Processes { get; } = [];
     public ObservableCollection<EndpointNode> DetailRows { get; } = [];
     public string[] ProtocolOptions => ProtocolChoices;
@@ -146,12 +152,33 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             if (Settings.CaptureOtherProtocols == value) return;
             Settings.CaptureOtherProtocols = value;
             OnPropertyChanged();
-            if (IsCapturing)
-            {
-                if (value) StartRawCapture();
-                else { _raw?.Dispose(); _raw = null; }
-            }
+            UpdateRawCapture();
         }
+    }
+
+    public bool CapturePacketContents
+    {
+        get => Settings.CapturePacketContents;
+        set
+        {
+            if (Settings.CapturePacketContents == value) return;
+            Settings.CapturePacketContents = value;
+            OnPropertyChanged();
+            UpdateRawCapture();
+        }
+    }
+
+    /// <summary>The raw socket serves both "other protocols" and packet contents: run it while either is wanted.</summary>
+    private void UpdateRawCapture()
+    {
+        if (_raw != null)
+        {
+            _raw.RecordOtherProtocols = Settings.CaptureOtherProtocols;
+            _raw.StorePackets = Settings.CapturePacketContents;
+        }
+        if (!IsCapturing) return;
+        if (Settings.CaptureOtherProtocols || Settings.CapturePacketContents) StartRawCapture();
+        else { _raw?.Dispose(); _raw = null; }
     }
 
     public bool SortByTraffic
@@ -182,7 +209,12 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     public TreeNodeBase? SelectedNode
     {
         get => _selectedNode;
-        set { if (Set(ref _selectedNode, value)) SyncDetailRows(); }
+        set
+        {
+            if (!Set(ref _selectedNode, value)) return;
+            SyncDetailRows();
+            UpdateInspectorScope(reset: true);
+        }
     }
 
     // ---------------------------------------------------------------------------------------
@@ -200,7 +232,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             _etw.Error += msg => OnUi(() => { StatusText = msg; _ = StopCaptureAsync(); });
             _etw.Start();
 
-            if (Settings.CaptureOtherProtocols)
+            if (Settings.CaptureOtherProtocols || Settings.CapturePacketContents)
                 StartRawCapture();
 
             _startedBySchedule = bySchedule;
@@ -224,7 +256,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void StartRawCapture()
     {
         if (_raw != null) return;
-        _raw = new RawSocketCapture(_store);
+        _raw = new RawSocketCapture(_store, _packets)
+        {
+            RecordOtherProtocols = Settings.CaptureOtherProtocols,
+            StorePackets = Settings.CapturePacketContents
+        };
         _raw.Error += msg => OnUi(() => StatusText = msg);
         _raw.Start();
     }
@@ -261,6 +297,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
     private void ClearCapture()
     {
         _store.Clear();
+        _packets.Clear();
+        Inspector.Clear();
         _processIndex.Clear();
         Processes.Clear();
         DetailRows.Clear();
@@ -305,7 +343,7 @@ public sealed class MainViewModel : ObservableObject, IDisposable
 
             var endpoint = protocol.GetOrAdd(s.Key);
             endpoint.Generation = gen;
-            endpoint.Update(s, name, host);
+            endpoint.Update(s, name, host, _packets.Security.Get(ConversationKey.From(s.Key))?.Summary);
         }
 
         // Sweep nodes that no longer match, then recompute totals bottom-up.
@@ -350,6 +388,11 @@ public sealed class MainViewModel : ObservableObject, IDisposable
         else
             SyncDetailRows();
 
+        string filterKey = $"{FilterEndpoint}|{FilterProtocol}|{FilterProcess}";
+        UpdateInspectorScope(reset: filterKey != _inspectorFilterKey);
+        _inspectorFilterKey = filterKey;
+        Inspector.Append();
+
         string filterNote = filter.IsEmpty ? "" : $"   (filter: {shown:N0} of {snapshot.Length:N0} shown)";
         TotalsText = $"{Processes.Count:N0} processes   {snapshot.Length:N0} connections   " +
                      $"↑ {ByteFormat.Format(totalSent)}   ↓ {ByteFormat.Format(totalRecv)}   " +
@@ -380,6 +423,43 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             foreach (var e in set)
                 if (!existing.Contains(e)) DetailRows.Add(e);
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Packet inspector scope: the packets of the selected process / protocol / endpoint
+    // ---------------------------------------------------------------------------------------
+    private string? _inspectorFilterKey;
+
+    private void UpdateInspectorScope(bool reset)
+    {
+        IEnumerable<EndpointNode>? endpoints;
+        string description;
+        switch (_selectedNode)
+        {
+            case ProcessNode p:
+                endpoints = p.AllEndpoints();
+                description = $"{p.Name} (PID {p.Pid})";
+                break;
+            case ProtocolNode pr:
+                endpoints = pr.Endpoints;
+                description = $"{pr.Parent.Name} (PID {pr.Parent.Pid}) · {pr.Protocol}";
+                break;
+            case EndpointNode e:
+                endpoints = [e];
+                description = $"{e.ProcessName} (PID {e.Pid}) · {e.Protocol} {e.LocalEndpoint} → {e.RemoteEndpoint}";
+                break;
+            default:
+                bool filtered = !TrafficFilter.Create(FilterEndpoint, FilterProtocol, FilterProcess).IsEmpty;
+                endpoints = filtered ? Processes.SelectMany(p => p.AllEndpoints()) : null;
+                description = filtered ? "all filtered connections" : "all captured packets (select a process or connection to narrow down)";
+                break;
+        }
+
+        var keys = endpoints?.Select(e => ConversationKey.From(e.Key)).ToList();
+        if (reset || keys == null)
+            Inspector.SetScope(keys, description);
+        else
+            Inspector.ExtendScope(keys, description);
     }
 
     // ---------------------------------------------------------------------------------------
@@ -457,7 +537,8 @@ public sealed class MainViewModel : ObservableObject, IDisposable
             await Task.Run(() =>
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
-                ExcelExporter.Export(path, rows, _names, _resolver, info);
+                ExcelExporter.Export(path, rows, _names, _resolver, info,
+                    key => _packets.Security.Get(ConversationKey.From(key))?.Summary ?? "");
             });
             StatusText = $"Exported {rows.Count:N0} connections to {path}";
             return true;

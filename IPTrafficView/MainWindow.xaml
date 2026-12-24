@@ -2,6 +2,7 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:IPTrafficView.ViewModels"
+        xmlns:views="clr-namespace:IPTrafficView.Views"
         Title="IPTrafficView - TCP/UDP traffic per process"
         Width="1280" Height="760" MinWidth="560" MinHeight="360"
         WindowStartupLocation="CenterScreen"
@@ -43,6 +44,8 @@
                           ToolTip="Show remote endpoints as hostname:port (reverse DNS) instead of IP:port" />
                 <CheckBox VerticalAlignment="Center" Margin="0,0,12,0" IsChecked="{Binding CaptureOtherProtocols}" Content="Other protocols (ICMP, …)"
                           ToolTip="Also capture non-TCP/UDP IPv4 traffic with a raw socket. This traffic cannot be attributed to a process." />
+                <CheckBox VerticalAlignment="Center" Margin="0,0,12,0" IsChecked="{Binding CapturePacketContents}" Content="Packet contents"
+                          ToolTip="Keep packet headers and contents (IPv4) for the packet inspector: hex view, header diagrams and encryption detection." />
                 <CheckBox VerticalAlignment="Center" Margin="0,0,12,0" IsChecked="{Binding SortByTraffic}" Content="Sort by traffic" />
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Style="{StaticResource Label}" Text="Zoom" />
@@ -96,8 +99,19 @@
             <TextBlock Text="{Binding TotalsText}" Foreground="#444" TextTrimming="CharacterEllipsis" />
         </Border>
 
-        <!-- Tree (process → protocol → endpoint) and details grid -->
+        <!-- Top: tree (process → protocol → endpoint) and details grid. Bottom: packet inspector. -->
         <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="5*" MinHeight="120" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="5*" MinHeight="120" />
+            </Grid.RowDefinitions>
+
+            <GridSplitter Grid.Row="1" Height="6" HorizontalAlignment="Stretch" Background="#D6D6DC" ResizeBehavior="PreviousAndNext"
+                          ToolTip="Drag to resize the packet inspector" />
+            <views:PacketInspectorView Grid.Row="2" DataContext="{Binding Inspector}" />
+
+        <Grid Grid.Row="0">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="5*" MinWidth="200" />
                 <ColumnDefinition Width="Auto" />
@@ -151,6 +165,17 @@
                             <TextBlock Text="  →  " Foreground="Gray" />
                             <TextBlock Text="{Binding RemoteEndpoint}" FontWeight="SemiBold" />
                             <TextBlock Text="{Binding Summary}" Margin="14,0,0,0" Foreground="SteelBlue" />
+                            <TextBlock Text="{Binding Encryption, StringFormat='   🔒 {0}'}" Foreground="#2E7D32">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasEncryption}" Value="False">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
                     </DataTemplate>
                 </TreeView.Resources>
@@ -182,8 +207,10 @@
                     <DataGridTextColumn Header="Pkts ↓" Binding="{Binding PacketsReceived, StringFormat=N0}" SortMemberPath="PacketsReceived" />
                     <DataGridTextColumn Header="First seen" Binding="{Binding FirstSeen, StringFormat=HH:mm:ss}" />
                     <DataGridTextColumn Header="Last seen" Binding="{Binding LastSeen, StringFormat=HH:mm:ss}" />
+                    <DataGridTextColumn Header="Encryption" Binding="{Binding Encryption}" />
                 </DataGrid.Columns>
             </DataGrid>
+        </Grid>
         </Grid>
     </DockPanel>
 </Window>

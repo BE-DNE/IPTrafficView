@@ -35,6 +35,8 @@ public partial class MainWindow : Window
             var dlg = new ScheduleWindow(s) { Owner = this };
             return dlg.ShowDialog() == true ? dlg.Result : null;
         };
+        _vm.Inspector.ShowError = _vm.ShowError;
+        _vm.Inspector.AskPcapPath = AskPcapPath;
         DataContext = _vm;
 
         RestorePlacement();
@@ -82,6 +84,22 @@ public partial class MainWindow : Window
             Filter = "Excel workbook (*.xlsx)|*.xlsx",
             FileName = defaultName,
             DefaultExt = ".xlsx",
+            AddExtension = true,
+            InitialDirectory = Directory.Exists(_settings.LastExportFolder)
+                ? _settings.LastExportFolder
+                : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)
+        };
+        return dlg.ShowDialog(this) == true ? dlg.FileName : null;
+    }
+
+    private string? AskPcapPath(string defaultName)
+    {
+        var dlg = new SaveFileDialog
+        {
+            Title = "Save packets for Wireshark",
+            Filter = "libpcap capture (*.pcap)|*.pcap",
+            FileName = defaultName,
+            DefaultExt = ".pcap",
             AddExtension = true,
             InitialDirectory = Directory.Exists(_settings.LastExportFolder)
                 ? _settings.LastExportFolder

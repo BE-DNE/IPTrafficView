@@ -6,20 +6,38 @@ using IPTrafficView.Models;
 namespace IPTrafficView.Services;
 
 /// <summary>
-/// Optional capture of non-TCP/UDP IPv4 traffic (ICMP, IGMP, GRE, ESP, ...) using raw sockets
-/// in promiscuous "receive all" mode (SIO_RCVALL). The kernel does not attribute these packets
-/// to a process, so they are recorded under the pseudo PID <see cref="TrafficKey.UnattributedPid"/>.
-/// TCP and UDP are ignored here because ETW already captures them per process.
+/// Raw socket capture (SIO_RCVALL, "receive all") of IPv4 packets on every local interface. It has two jobs:
+/// <list type="bullet">
+/// <item>count non-TCP/UDP traffic (ICMP, IGMP, GRE, ESP, ...) under the pseudo PID
+/// <see cref="TrafficKey.UnattributedPid"/>, because ETW does not report those protocols;</item>
+/// <item>keep a copy of every packet (headers + contents) in the <see cref="PacketStore"/> for the packet inspector.
+/// Packets carry no PID; they are linked to the ETW rows by their conversation (protocol + endpoints).</item>
+/// </list>
 /// </summary>
 public sealed class RawSocketCapture : IDisposable
 {
     private readonly TrafficStore _store;
+    private readonly PacketStore? _packets;
     private readonly List<Socket> _sockets = [];
+    private readonly HashSet<IPAddress> _localAddresses = [];
     private CancellationTokenSource? _cts;
 
-    public RawSocketCapture(TrafficStore store) => _store = store;
+    public RawSocketCapture(TrafficStore store, PacketStore? packets = null)
+    {
+        _store = store;
+        _packets = packets;
+    }
 
     public event Action<string>? Error;
+
+    /// <summary>Count ICMP/GRE/ESP/... traffic in the traffic store.</summary>
+    public volatile bool RecordOtherProtocols = true;
+
+    /// <summary>Store packet contents in the packet store.</summary>
+    public volatile bool StorePackets = true;
+
+    /// <summary>Maximum bytes kept per packet (the rest is cut off).</summary>
+    public int SnapLength { get; set; } = 65535;
 
     public int ActiveInterfaces => _sockets.Count;
 
@@ -29,7 +47,14 @@ public sealed class RawSocketCapture : IDisposable
         _cts = new CancellationTokenSource();
         var token = _cts.Token;
 
-        foreach (var address in GetLocalIPv4Addresses())
+        var addresses = GetLocalIPv4Addresses().ToList();
+        lock (_localAddresses)
+        {
+            _localAddresses.Clear();
+            foreach (var a in addresses) _localAddresses.Add(a);
+        }
+
+        foreach (var address in addresses)
         {
             Socket? socket = null;
             try
@@ -37,6 +62,7 @@ public sealed class RawSocketCapture : IDisposable
                 socket = new Socket(AddressFamily.InterNetwork, SocketType.Raw, ProtocolType.IP);
                 socket.Bind(new IPEndPoint(address, 0));
                 socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.HeaderIncluded, true);
+                socket.ReceiveBufferSize = 8 * 1024 * 1024; // absorb bursts so the kernel drops fewer packets
                 socket.IOControl(IOControlCode.ReceiveAll, BitConverter.GetBytes(1), new byte[4]);
                 _sockets.Add(socket);
                 var s = socket;
@@ -68,28 +94,66 @@ public sealed class RawSocketCapture : IDisposable
                 if (!token.IsCancellationRequested) Error?.Invoke($"Raw capture on {local} stopped: {ex.Message}");
                 return;
             }
-            Parse(buffer.AsSpan(0, n), local);
+            try
+            {
+                Process(buffer, n, local);
+            }
+            catch
+            {
+                // A malformed packet must never stop the capture loop.
+            }
         }
     }
 
-    private void Parse(ReadOnlySpan<byte> packet, IPAddress local)
+    private void Process(byte[] buffer, int length, IPAddress local)
     {
+        var packet = buffer.AsSpan(0, length);
         if (packet.Length < 20 || (packet[0] >> 4) != 4) return;
 
         byte protocol = packet[9];
-        if (protocol is 6 or 17) return; // TCP/UDP handled by ETW (with PID)
-
+        int ihl = (packet[0] & 0x0F) * 4;
         int totalLength = (packet[2] << 8) | packet[3];
         if (totalLength <= 0 || totalLength > packet.Length) totalLength = packet.Length;
 
         var src = new IPAddress(packet.Slice(12, 4));
         var dst = new IPAddress(packet.Slice(16, 4));
-        bool outbound = src.Equals(local);
+        bool outbound = IsLocal(src, local);
         var remote = outbound ? dst : src;
         var localAddr = outbound ? src : dst;
+        bool tcpUdp = protocol is 6 or 17;
 
-        var key = new TrafficKey(TrafficKey.UnattributedPid, ProtocolName(protocol), localAddr, 0, remote, 0);
-        _store.Record(key, totalLength, outbound);
+        if (!tcpUdp && RecordOtherProtocols)
+        {
+            var key = new TrafficKey(TrafficKey.UnattributedPid, ProtocolName(protocol), localAddr, 0, remote, 0);
+            _store.Record(key, totalLength, outbound);
+        }
+
+        if (!StorePackets || _packets == null) return;
+
+        int localPort = 0, remotePort = 0;
+        bool firstFragment = ((packet[6] & 0x1F) | packet[7]) == 0;
+        if (tcpUdp && firstFragment && packet.Length >= ihl + 4)
+        {
+            int sport = (packet[ihl] << 8) | packet[ihl + 1];
+            int dport = (packet[ihl + 2] << 8) | packet[ihl + 3];
+            localPort = outbound ? sport : dport;
+            remotePort = outbound ? dport : sport;
+        }
+        string proto = protocol switch { 6 => "TCP", 17 => "UDP", _ => ProtocolName(protocol) };
+        var conversation = new ConversationKey(proto, localAddr, localPort, remote, remotePort);
+
+        int keep = Math.Min(length, SnapLength);
+        _packets.Add(DateTime.Now, packet[..keep].ToArray(), totalLength, outbound, conversation);
+    }
+
+    /// <summary>
+    /// A packet is outbound when its source is one of this machine's addresses. Loopback-style traffic
+    /// between two local addresses counts as outbound on the interface that received it.
+    /// </summary>
+    private bool IsLocal(IPAddress source, IPAddress socketAddress)
+    {
+        if (source.Equals(socketAddress)) return true;
+        lock (_localAddresses) return _localAddresses.Contains(source);
     }
 
     public static string ProtocolName(byte protocol) => protocol switch

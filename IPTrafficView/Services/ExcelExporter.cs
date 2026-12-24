@@ -13,7 +13,8 @@ public static class ExcelExporter
         IReadOnlyCollection<ConnectionStats> connections,
         ProcessNameCache names,
         HostNameResolver resolver,
-        ExportInfo info)
+        ExportInfo info,
+        Func<TrafficKey, string>? encryption = null)
     {
         using var wb = new XLWorkbook();
 
@@ -100,7 +101,8 @@ public static class ExcelExporter
                 PacketsSent = c.PacketsSent,
                 PacketsReceived = c.PacketsReceived,
                 FirstSeen = c.FirstSeen,
-                LastSeen = c.LastSeen
+                LastSeen = c.LastSeen,
+                Encryption = encryption?.Invoke(c.Key) ?? ""
             })
             .ToList();
         var wsConn = wb.Worksheets.Add("Connections");

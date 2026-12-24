@@ -1,0 +1,213 @@
+<UserControl x:Class="IPTrafficView.Views.PacketInspectorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:IPTrafficView.ViewModels"
+             xmlns:local="clr-namespace:IPTrafficView.Views"
+             xmlns:dec="clr-namespace:IPTrafficView.Decoding"
+             d:DataContext="{d:DesignInstance Type=vm:PacketInspectorViewModel}"
+             xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+             xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+             mc:Ignorable="d">
+    <UserControl.Resources>
+        <FontFamily x:Key="Mono">Consolas, Cascadia Mono, Courier New</FontFamily>
+        <SolidColorBrush x:Key="HighlightBrush" Color="#FFE08A" />
+    </UserControl.Resources>
+
+    <DockPanel>
+        <!-- Inspector toolbar -->
+        <Border DockPanel.Dock="Top" Padding="8,4" Background="#F7F7F9" BorderBrush="#DDD" BorderThickness="0,1,0,1">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                    <TextBlock Text="Packets – " FontWeight="SemiBold" VerticalAlignment="Center" />
+                    <TextBlock Text="{Binding ScopeText}" VerticalAlignment="Center" MaxWidth="420" TextTrimming="CharacterEllipsis"
+                               ToolTip="{Binding ScopeText}" Margin="0,0,14,0" />
+                    <TextBlock Text="Find:" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox Width="160" VerticalContentAlignment="Center" Margin="0,0,10,0"
+                             Text="{Binding QuickFilter, UpdateSourceTrigger=PropertyChanged, Delay=300}"
+                             ToolTip="Protocol, info, address or encryption text, e.g. TLS, Client Hello, AES, DNS" />
+                    <CheckBox Content="Only with payload" VerticalAlignment="Center" Margin="0,0,10,0" IsChecked="{Binding OnlyWithPayload}" />
+                    <Button Content="Save as .pcap…" Padding="8,2" Command="{Binding SavePcapCommand}"
+                            ToolTip="Save the listed packets as a libpcap file (opens in Wireshark)" />
+                </StackPanel>
+                <TextBlock Text="{Binding StatusText}" Foreground="Gray" VerticalAlignment="Center" Margin="14,0,0,0"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusText}" />
+            </DockPanel>
+        </Border>
+
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="4*" MinHeight="60" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="6*" MinHeight="80" />
+            </Grid.RowDefinitions>
+
+            <!-- Packet list -->
+            <DataGrid x:Name="PacketGrid" Grid.Row="0" ItemsSource="{Binding Packets}" SelectedItem="{Binding SelectedPacket}"
+                      AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False" SelectionMode="Single"
+                      HeadersVisibility="Column" GridLinesVisibility="None" BorderThickness="0"
+                      EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                      VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                      FontFamily="{StaticResource Mono}" FontSize="12">
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsEncrypted}" Value="True">
+                                <Setter Property="Background" Value="#F1F8EE" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding IsCleartext}" Value="True">
+                                <Setter Property="Background" Value="#FDF0EE" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="No." Binding="{Binding Number}" />
+                    <DataGridTextColumn Header="Time" Binding="{Binding Time}" />
+                    <DataGridTextColumn Header="Dir" Binding="{Binding Direction}" />
+                    <DataGridTextColumn Header="Source" Binding="{Binding Source}" />
+                    <DataGridTextColumn Header="Destination" Binding="{Binding Destination}" />
+                    <DataGridTextColumn Header="Protocol" Binding="{Binding Protocol}" FontWeight="SemiBold" />
+                    <DataGridTextColumn Header="Length" Binding="{Binding Length}" />
+                    <DataGridTextColumn Header="Info" Binding="{Binding Info}" Width="*" MinWidth="200" />
+                    <DataGridTextColumn Header="Encryption" Binding="{Binding Encryption}" Width="*" MinWidth="120" />
+                </DataGrid.Columns>
+            </DataGrid>
+
+            <GridSplitter Grid.Row="1" Height="5" HorizontalAlignment="Stretch" Background="#E4E4E8" ResizeBehavior="PreviousAndNext" />
+
+            <Grid Grid.Row="2">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="5*" MinWidth="150" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="6*" MinWidth="200" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Decoded fields -->
+                <DockPanel Grid.Column="0">
+                    <Border DockPanel.Dock="Top" Padding="8,4" Background="#EEF6EA" BorderBrush="#CFE3C6" BorderThickness="0,0,0,1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding EncryptionText}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <TextBlock TextWrapping="Wrap">
+                            <Run Text="🔒 " /><Run Text="{Binding EncryptionText, Mode=OneWay}" FontWeight="SemiBold" />
+                        </TextBlock>
+                    </Border>
+                    <TreeView x:Name="FieldTree" BorderThickness="0" ItemsSource="{Binding Fields}"
+                              SelectedItemChanged="FieldTree_SelectedItemChanged"
+                              VirtualizingPanel.IsVirtualizing="True">
+                        <TreeView.ItemContainerStyle>
+                            <Style TargetType="TreeViewItem">
+                                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                <Setter Property="Padding" Value="1,0" />
+                            </Style>
+                        </TreeView.ItemContainerStyle>
+                        <TreeView.Resources>
+                            <HierarchicalDataTemplate DataType="{x:Type vm:FieldNode}" ItemsSource="{Binding Children}">
+                                <StackPanel Orientation="Horizontal" ToolTip="{Binding Bytes}">
+                                    <TextBlock x:Name="Icon" Width="16" Text="" />
+                                    <TextBlock x:Name="Name" Text="{Binding Name}" />
+                                    <TextBlock x:Name="Sep" Text=": " />
+                                    <TextBlock x:Name="Val" Text="{Binding Value}" Foreground="#1F3B66" />
+                                </StackPanel>
+                                <HierarchicalDataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding Value}" Value="">
+                                        <Setter TargetName="Sep" Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static dec:FieldKind.Layer}">
+                                        <Setter TargetName="Name" Property="FontWeight" Value="SemiBold" />
+                                        <Setter TargetName="Icon" Property="Text" Value="▣" />
+                                        <Setter TargetName="Icon" Property="Foreground" Value="SteelBlue" />
+                                        <Setter TargetName="Val" Property="Foreground" Value="Gray" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static dec:FieldKind.Security}">
+                                        <Setter TargetName="Icon" Property="Text" Value="🔒" />
+                                        <Setter TargetName="Name" Property="Foreground" Value="#2E7D32" />
+                                        <Setter TargetName="Val" Property="Foreground" Value="#2E7D32" />
+                                        <Setter TargetName="Val" Property="FontWeight" Value="SemiBold" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static dec:FieldKind.Info}">
+                                        <Setter TargetName="Icon" Property="Text" Value="ℹ" />
+                                        <Setter TargetName="Name" Property="FontStyle" Value="Italic" />
+                                        <Setter TargetName="Name" Property="Foreground" Value="Gray" />
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="{x:Static dec:FieldKind.Warning}">
+                                        <Setter TargetName="Icon" Property="Text" Value="⚠" />
+                                        <Setter TargetName="Name" Property="Foreground" Value="#B26A00" />
+                                    </DataTrigger>
+                                </HierarchicalDataTemplate.Triggers>
+                            </HierarchicalDataTemplate>
+                        </TreeView.Resources>
+                    </TreeView>
+                </DockPanel>
+
+                <GridSplitter Grid.Column="1" Width="5" HorizontalAlignment="Center" VerticalAlignment="Stretch"
+                              Background="#E4E4E8" ResizeBehavior="PreviousAndNext" />
+
+                <!-- Classic views -->
+                <TabControl Grid.Column="2" BorderThickness="0,1,0,0">
+                    <TabItem Header="Hex / ASCII">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="4">
+                                <TextBlock Text="Bytes:" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <ComboBox Width="80" ItemsSource="{Binding ByteModeOptions}" SelectedItem="{Binding ByteMode}" Margin="0,0,10,0" />
+                                <TextBlock Text="Characters:" VerticalAlignment="Center" Margin="0,0,4,0" />
+                                <ComboBox Width="150" ItemsSource="{Binding CharModeOptions}" SelectedItem="{Binding CharMode}" Margin="0,0,10,0" />
+                                <Button Content="Copy" Padding="8,1" Command="{Binding CopyHexCommand}" Margin="0,0,10,0" />
+                                <TextBlock Text="{Binding HexTitle}" Foreground="Gray" VerticalAlignment="Center" />
+                            </WrapPanel>
+                            <ListBox x:Name="HexList" ItemsSource="{Binding HexLines}" BorderThickness="0"
+                                     FontFamily="{StaticResource Mono}" FontSize="12.5"
+                                     VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                                <ListBox.ItemContainerStyle>
+                                    <Style TargetType="ListBoxItem">
+                                        <Setter Property="Padding" Value="4,0" />
+                                        <Setter Property="Focusable" Value="False" />
+                                    </Style>
+                                </ListBox.ItemContainerStyle>
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type vm:HexLine}">
+                                        <TextBlock><Run Text="{Binding OffsetText, Mode=OneWay}" Foreground="SteelBlue" /><Run Text="   " /><Run Text="{Binding BytesPre, Mode=OneWay}" /><Run Text="{Binding BytesSel, Mode=OneWay}" Background="{StaticResource HighlightBrush}" /><Run Text="{Binding BytesPost, Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding CharsPre, Mode=OneWay}" Foreground="#555" /><Run Text="{Binding CharsSel, Mode=OneWay}" Background="{StaticResource HighlightBrush}" /><Run Text="{Binding CharsPost, Mode=OneWay}" Foreground="#555" /></TextBlock>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                        </DockPanel>
+                    </TabItem>
+
+                    <TabItem Header="Header diagram">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="4">
+                                <TextBlock Text="RFC style bit layout (32 bits per row). Click a field to select its bytes."
+                                           Foreground="Gray" VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <Button Content="Copy as ASCII art" Padding="8,1" Command="{Binding CopyDiagramCommand}" />
+                            </WrapPanel>
+                            <local:HeaderDiagramView x:Name="Diagram" Diagrams="{Binding Diagrams}"
+                                                     HighlightOffset="{Binding HighlightOffset}"
+                                                     HighlightLength="{Binding HighlightLength}" />
+                        </DockPanel>
+                    </TabItem>
+
+                    <TabItem Header="Text / translations">
+                        <DockPanel>
+                            <WrapPanel DockPanel.Dock="Top" Margin="4">
+                                <ComboBox Width="230" ItemsSource="{Binding TextModeOptions}" SelectedItem="{Binding TextMode}" Margin="0,0,10,0" />
+                                <Button Content="Copy" Padding="8,1" Command="{Binding CopyTextCommand}" />
+                            </WrapPanel>
+                            <TextBox Text="{Binding TextView, Mode=OneWay}" IsReadOnly="True" BorderThickness="0"
+                                     FontFamily="{StaticResource Mono}" FontSize="12.5"
+                                     HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                     TextWrapping="NoWrap" AcceptsReturn="True" />
+                        </DockPanel>
+                    </TabItem>
+                </TabControl>
+            </Grid>
+        </Grid>
+    </DockPanel>
+</UserControl>
