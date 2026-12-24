@@ -1,0 +1,75 @@
+<Window x:Class="IPTrafficView.Views.ScheduleWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Capture schedule" SizeToContent="WidthAndHeight" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" UseLayoutRounding="True">
+    <StackPanel Margin="14" MinWidth="440">
+        <CheckBox x:Name="EnabledBox" Content="Enable scheduled capture" FontWeight="SemiBold" Margin="0,0,0,10" />
+
+        <GroupBox Header="When" Padding="8" IsEnabled="{Binding IsChecked, ElementName=EnabledBox}">
+            <StackPanel>
+                <RadioButton x:Name="DailyRadio" Content="Every day (time window)" GroupName="Mode" Margin="0,0,0,6" />
+                <Grid Margin="20,0,0,8" IsEnabled="{Binding IsChecked, ElementName=DailyRadio}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="70" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="70" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Start (HH:mm)" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBox x:Name="DailyStartBox" Grid.Column="1" VerticalContentAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="Stop (HH:mm)" VerticalAlignment="Center" Margin="14,0,6,0" />
+                    <TextBox x:Name="DailyStopBox" Grid.Column="3" VerticalContentAlignment="Center" />
+                    <TextBlock Grid.Row="1" Grid.ColumnSpan="5" Margin="0,4,0,4" Foreground="Gray" TextWrapping="Wrap"
+                               Text="A stop time earlier than the start time runs past midnight (e.g. 22:00 → 06:00)." />
+                    <WrapPanel x:Name="DaysPanel" Grid.Row="2" Grid.ColumnSpan="5" />
+                </Grid>
+
+                <RadioButton x:Name="OnceRadio" Content="Once" GroupName="Mode" Margin="0,0,0,6" />
+                <Grid Margin="20,0,0,0" IsEnabled="{Binding IsChecked, ElementName=OnceRadio}">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="130" />
+                        <ColumnDefinition Width="70" />
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Start" VerticalAlignment="Center" Margin="0,0,6,4" />
+                    <DatePicker x:Name="OnceStartDate" Grid.Column="1" Margin="0,0,6,4" />
+                    <TextBox x:Name="OnceStartTime" Grid.Column="2" Margin="0,0,0,4" VerticalContentAlignment="Center" />
+                    <TextBlock Grid.Row="1" Text="Stop" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <DatePicker x:Name="OnceStopDate" Grid.Row="1" Grid.Column="1" Margin="0,0,6,0" />
+                    <TextBox x:Name="OnceStopTime" Grid.Row="1" Grid.Column="2" VerticalContentAlignment="Center" />
+                </Grid>
+            </StackPanel>
+        </GroupBox>
+
+        <GroupBox Header="Actions" Padding="8" Margin="0,10,0,0" IsEnabled="{Binding IsChecked, ElementName=EnabledBox}">
+            <StackPanel>
+                <CheckBox x:Name="ClearOnStartBox" Content="Clear previous data when a scheduled capture starts" Margin="0,0,0,6" />
+                <CheckBox x:Name="AutoExportBox" Content="Export to Excel automatically when a scheduled capture stops" Margin="0,0,0,6" />
+                <DockPanel IsEnabled="{Binding IsChecked, ElementName=AutoExportBox}">
+                    <TextBlock Text="Folder" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <Button DockPanel.Dock="Right" Content="Browse…" Padding="8,2" Margin="6,0,0,0" Click="Browse_Click" />
+                    <TextBox x:Name="FolderBox" VerticalContentAlignment="Center" />
+                </DockPanel>
+            </StackPanel>
+        </GroupBox>
+
+        <TextBlock Margin="0,10,0,0" Foreground="Gray" TextWrapping="Wrap" MaxWidth="440"
+                   Text="The application must stay running (e.g. in a logged-on session). For servers without a logged-on user, use Windows Task Scheduler with: IPTrafficView.exe --start --duration 480 --export D:\Captures --exit" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,14,0,0">
+            <Button Content="OK" IsDefault="True" MinWidth="80" Padding="8,3" Margin="0,0,8,0" Click="Ok_Click" />
+            <Button Content="Cancel" IsCancel="True" MinWidth="80" Padding="8,3" />
+        </StackPanel>
+    </StackPanel>
+</Window>
